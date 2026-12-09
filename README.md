@@ -1,2 +1,196 @@
 # flatcar-nomad-consul
-Experimenting multi-cluster nomad and consul deployment with Flatcar Linux
+
+Automated provisioning of multi-cluster **HashiCorp Nomad** and **Consul** nodes on **Flatcar Container Linux** using **Butane**, **Ignition**, and **KVM/libvirt**.
+
+## Overview
+
+This project provides shell scripts and Butane configuration templates to generate per-node Ignition configs and deploy one or more Nomad and Consul clusters on local KVM virtual machines:
+
+- **Multi-cluster inventory support** via `hostlist/<clustername>.sh` (pre-configured with `apel` on `192.168.104.0/24` and `jeruk` on `192.168.105.0/24`, plus `hostlist.sh.example`)
+- **Nomad & Consul Flatcar system extensions (`sysext`)** installed on all nodes (`nomad-2.1.1-x86-64.raw` and `consul-2.1.1-x86-64.raw` from `extensions.flatcar.org`), with `nomad.service` and `consul.service` enabled on boot
+- **High-Availability Virtual IP (VIP) with Keepalived** installed as a Flatcar `sysext` (`keepalived-v2.3.1-x86-64.raw`) on manager nodes using VRRP, providing a per-cluster Floating IP (`<subnet-prefix>.99` by default)
+- **Declarative OS configuration** using Butane/Ignition (static networking with `systemd-networkd`, hostnames, user accounts, SSH keys, `/opt/bin` in `PATH`, and automatic OS & sysext updates via `systemd-sysupdate.timer`)
+
+## Project Structure
+
+```text
+.
+├── butane-config/
+│   ├── butane-common.yaml            # Common OS config (users, hostname, static network, sysupdate)
+│   ├── butane-keepalived.yaml        # Keepalived sysext, VRRP config, and sysupdate drop-in (managers)
+│   ├── butane-nomad-installer.yaml   # Nomad sysext (2.1.1), service link, and sysupdate drop-in
+│   └── butane-consul-installer.yaml  # Consul sysext (2.1.1), service link, and sysupdate drop-in
+├── hostlist/
+│   ├── apel.sh                       # Cluster "apel" inventory (virbr4, 192.168.104.0/24)
+│   ├── jeruk.sh                      # Cluster "jeruk" inventory (virbr5, 192.168.105.0/24)
+│   └── hostlist.sh.example           # Example inventory with manager and worker nodes
+├── scripts/
+│   ├── ssh-generator.sh              # Generates Butane config to inject ~/.ssh/id_rsa(.pub) for root
+│   └── hosts-generator.sh            # Generates Butane /etc/hosts snippet from hostlist.sh
+├── provision-cluster.sh              # Generates Ignition configs and provisions VMs for <clustername>
+├── cleanup-cluster.sh                # Destroys VMs and cleans up artifacts for <clustername>
+├── generate-ignition.sh              # Compiles and merges Butane configs into ignition/<vm>.ign
+├── reset-ignition.sh                 # Cleans up generated Ignition and Butane artifacts
+├── start-vm.sh                       # Provisions QCOW2 disks & VMs via virt-install, or starts VMs
+└── stop-vm.sh                        # Powers off VMs, strips fwcfg Ignition entry, or destroys VMs
+```
+
+## Prerequisites
+
+- **Linux host with KVM/QEMU and libvirt** installed (`qemu-img`, `virt-install`, `virsh`, `virt-xml`) and configured libvirt bridge networks (e.g., `virbr4`, `virbr5`).
+- **Butane** binary available in `$PATH` or in the project root directory. Download it from [coreos/butane releases](https://github.com/coreos/butane/releases):
+
+  ```bash
+  wget -c https://github.com/coreos/butane/releases/download/v0.25.1/butane-x86_64-unknown-linux-gnu -O butane
+  chmod +x butane
+  ```
+
+- **SSH RSA key pair** at `~/.ssh/id_rsa` and `~/.ssh/id_rsa.pub` (used by `scripts/ssh-generator.sh` to configure passwordless SSH between nodes and from the host). If you do not have one yet:
+
+  ```bash
+  ssh-keygen -t rsa -b 4096
+  ```
+
+- **Allocatable static IP addresses** on your KVM bridge subnets for each VM.
+- **Internet connection** on the host (to download the Flatcar QEMU UEFI image) and outbound internet access from the VMs on first boot (so Ignition can fetch the Keepalived, Nomad, and Consul sysext images and `systemd-sysupdate` configs from `extensions.flatcar.org`).
+
+## Default Cluster Topology & VM Specs
+
+Cluster inventories are defined under [`hostlist/`](./hostlist/), and VM specs are configured in [`start-vm.sh`](./start-vm.sh) (`2` vCPU, `4096` MB RAM, `20G` thin-provisioned QCOW2 disk, default bridge `virbr4`, guest interface `eth0`):
+
+### Cluster `apel` ([`hostlist/apel.sh`](./hostlist/apel.sh))
+
+- **Subnet:** `192.168.104.0/24` | **Gateway / DNS:** `192.168.104.1` | **Floating IP:** `192.168.104.99` | **Bridge:** `virbr4`
+
+| Hostname | IP Address | Role | Keepalived Priority | Installed Extensions |
+| :--- | :--- | :--- | :--- | :--- |
+| `gpmapelmgr1` | `192.168.104.101` | Primary Manager | `200` | Keepalived, Nomad, Consul |
+| `gpmapelmgr2` | `192.168.104.102` | Manager | `100` | Keepalived, Nomad, Consul |
+| `gpmapelmgr3` | `192.168.104.103` | Manager | `100` | Keepalived, Nomad, Consul |
+
+### Cluster `jeruk` ([`hostlist/jeruk.sh`](./hostlist/jeruk.sh))
+
+- **Subnet:** `192.168.105.0/24` | **Gateway / DNS:** `192.168.105.1` | **Floating IP:** `192.168.105.99` | **Bridge:** `virbr5`
+
+| Hostname | IP Address | Role | Keepalived Priority | Installed Extensions |
+| :--- | :--- | :--- | :--- | :--- |
+| `gpmjerukmgr1` | `192.168.105.101` | Primary Manager | `200` | Keepalived, Nomad, Consul |
+| `gpmjerukmgr2` | `192.168.105.102` | Manager | `100` | Keepalived, Nomad, Consul |
+| `gpmjerukmgr3` | `192.168.105.103` | Manager | `100` | Keepalived, Nomad, Consul |
+
+> **Note on node role detection:** `generate-ignition.sh` assigns roles based on hostname and IP:
+> - The node with IP `<subnet-prefix>.101` receives Keepalived with VRRP priority `200`, plus Nomad and Consul.
+> - Other hostnames containing `mgr` receive Keepalived with VRRP priority `100`, plus Nomad and Consul.
+> - All other hostnames (workers, as shown in [`hostlist/hostlist.sh.example`](./hostlist/hostlist.sh.example)) receive Nomad and Consul without Keepalived.
+
+## How It Works
+
+1. **Ignition Generation (`generate-ignition.sh`):** Reads the inventory from `$HOSTLIST` (default: `hostlist.sh`), merges `butane-config/butane-common.yaml`, the generated SSH config (`butane-autogen/butane-ssh.yaml`), `butane-config/butane-keepalived.yaml` (manager nodes only), `butane-config/butane-nomad-installer.yaml`, and `butane-config/butane-consul-installer.yaml` into `ignition/<vm>.ign`.
+2. **VM Provisioning (`start-vm.sh --provision`):** Creates a 20 GB copy-on-write QCOW2 overlay disk for each VM backed by `images/flatcar_production_qemu_uefi_image.img` and boots it with `virt-install`, passing the Ignition file via QEMU `fw_cfg` (`opt/com.coreos/config`). A 10-second delay is inserted between VM launches so the primary manager boots first.
+3. **Keepalived VIP Setup (Managers):** Each manager downloads the Flatcar Keepalived sysext (`keepalived-v2.3.1-x86-64.raw`) from `extensions.flatcar.org`, symlinks it to `/etc/extensions/keepalived.raw`, configures `/etc/keepalived/keepalived.conf` for VRRP instance `VI_1` with `IP_FLOATING`, and registers a `systemd-sysupdate.service` drop-in. Because `.101` has the highest priority (`200`), it claims the Floating IP on boot and fails over to another manager (`100`) if unavailable.
+4. **Nomad & Consul Installation:** Every node downloads `nomad-2.1.1-x86-64.raw` and `consul-2.1.1-x86-64.raw` from `extensions.flatcar.org`, enables `nomad.service` and `consul.service`, and configures `systemd-sysupdate.service` drop-ins to keep both extensions updated automatically.
+
+## Configuration
+
+Before provisioning, customize the environment as needed:
+
+- **Cluster Inventories ([`hostlist/`](./hostlist/)):** Copy [`hostlist/hostlist.sh.example`](./hostlist/hostlist.sh.example) to `hostlist/<clustername>.sh` and update `IP_NETWORK_IFACE`, `IP_SUBNET`, `IP_GATEWAY`, `IP_FLOATING`, and the `hostlist` node entries. Ensure manager hostnames include `mgr`.
+- **Guest Interface ([`generate-ignition.sh`](./generate-ignition.sh)):** Update `INTERFACE_NAME` (default: `eth0`) if your Flatcar VMs use a different network interface name.
+- **VM Resources & Bridge ([`start-vm.sh`](./start-vm.sh)):** Adjust `VCPU`, `MEMORY_MB`, `NETWORK_IFACE` (default: `virbr4`), or disk size (`20G`).
+- **Keepalived ([`butane-config/butane-keepalived.yaml`](./butane-config/butane-keepalived.yaml)):** Change the default VRRP `auth_pass` (`keepalivedpassword`), `virtual_router_id` (`51`), or Keepalived sysext version (`v2.3.1`) as needed.
+- **Nomad & Consul Versions ([`butane-config/butane-nomad-installer.yaml`](./butane-config/butane-nomad-installer.yaml), [`butane-config/butane-consul-installer.yaml`](./butane-config/butane-consul-installer.yaml)):** Update the sysext image version (default: `2.1.1`) if needed.
+- **User Passwords ([`butane-config/butane-common.yaml`](./butane-config/butane-common.yaml)):** Replace the default `password_hash` values for the `root` and `swarm` users. Generate a new SHA-512 hash with:
+
+  ```bash
+  openssl passwd -6 -salt "yoursalt"
+  ```
+
+## Usage
+
+### 1. Download the Flatcar Linux Image
+
+Download the latest stable Flatcar QEMU UEFI image into the `images/` directory:
+
+```bash
+mkdir -p images
+wget -c https://stable.release.flatcar-linux.net/amd64-usr/current/flatcar_production_qemu_uefi_image.img -O images/flatcar_production_qemu_uefi_image.img
+```
+
+### 2. Provision a Cluster
+
+Use [`provision-cluster.sh`](./provision-cluster.sh) with a cluster name matching a file in `hostlist/<clustername>.sh` (for example, `apel` or `jeruk`). This generates the Ignition configs (`generate-ignition.sh --init`) and provisions all VMs (`start-vm.sh --provision`):
+
+```bash
+bash provision-cluster.sh apel
+```
+
+Or provision a second cluster:
+
+```bash
+bash provision-cluster.sh jeruk
+```
+
+> **Note:** `start-vm.sh` truncates `$HOME/.ssh/known_hosts` at the end of each run to avoid SSH host key mismatch errors when VMs are re-provisioned. Back up `~/.ssh/known_hosts` beforehand if you store other host keys there.
+
+Alternatively, you can run the steps manually with `HOSTLIST` exported:
+
+```bash
+export HOSTLIST="./hostlist/apel.sh"
+bash generate-ignition.sh --init
+bash start-vm.sh --provision
+```
+
+### 3. Verify the Nodes
+
+Once the VMs finish booting, SSH into a manager node (or the cluster Floating IP) to verify Nomad, Consul, and Keepalived:
+
+```bash
+ssh root@192.168.104.99 "systemctl status nomad consul keepalived"
+ssh root@192.168.104.101 "nomad version && consul version"
+ssh root@192.168.104.101 "ip addr show eth0"
+```
+
+You can also inspect service logs on any node with:
+
+```bash
+journalctl -u nomad.service
+journalctl -u consul.service
+journalctl -u keepalived.service   # On manager nodes
+```
+
+## Managing VMs & Cleanup
+
+- **Clean up an entire cluster** (destroys VMs, disks, and generated Ignition/Butane files for `<clustername>`):
+
+  ```bash
+  bash cleanup-cluster.sh apel
+  ```
+
+- **Stop VMs** (powers off VMs and removes the Ignition `fwcfg` sysinfo entry so Ignition does not re-run on subsequent starts):
+
+  ```bash
+  HOSTLIST="./hostlist/apel.sh" bash stop-vm.sh
+  ```
+
+- **Start existing VMs:**
+
+  ```bash
+  HOSTLIST="./hostlist/apel.sh" bash start-vm.sh
+  ```
+
+- **Reset generated Ignition files:**
+
+  ```bash
+  HOSTLIST="./hostlist/apel.sh" bash reset-ignition.sh            # Removes ignition/<vm>.ign files only
+  HOSTLIST="./hostlist/apel.sh" bash reset-ignition.sh --destroy  # Also deletes butane-autogen/, butane-generated/, ignition/, certs/, rootca/
+  ```
+
+- **Destroy all VMs and their disk storage:**
+
+  ```bash
+  HOSTLIST="./hostlist/apel.sh" bash stop-vm.sh --destroy
+  ```
+
+## License
+
+This project is licensed under the GNU General Public License v3.0 — see the [LICENSE](./LICENSE) file for details.

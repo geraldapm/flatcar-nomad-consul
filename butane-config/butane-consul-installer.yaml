@@ -1,0 +1,31 @@
+variant: flatcar
+version: 1.1.0
+storage:
+  files:
+    - path: /opt/extensions/consul/consul-2.1.1-x86-64.raw
+      mode: 0644
+      contents:
+        source: https://extensions.flatcar.org/extensions/consul-2.1.1-x86-64.raw
+    - path: /etc/sysupdate.consul.d/consul.conf
+      contents:
+        source: https://extensions.flatcar.org/extensions/consul.conf
+  links:
+    - path: /etc/systemd/system/multi-user.target.wants/consul.service
+      target: /usr/local/lib/systemd/system/consul.service
+      overwrite: true
+    - target: /opt/extensions/consul/consul-2.1.1-x86-64.raw
+      path: /etc/extensions/consul.raw
+      hard: false
+systemd:
+  units:
+    - name: systemd-sysupdate.timer
+      enabled: true
+    - name: systemd-sysupdate.service
+      dropins:
+        - name: consul.conf
+          contents: |
+            [Service]
+            ExecStartPre=/usr/bin/sh -c "readlink --canonicalize /etc/extensions/consul.raw > /tmp/consul"
+            ExecStartPre=/usr/lib/systemd/systemd-sysupdate -C consul update
+            ExecStartPost=/usr/bin/sh -c "readlink --canonicalize /etc/extensions/consul.raw > /tmp/consul-new"
+            ExecStartPost=/usr/bin/sh -c "if ! cmp --silent /tmp/consul /tmp/consul-new; then systemd-sysext refresh && systemctl restart consul.service; fi"
