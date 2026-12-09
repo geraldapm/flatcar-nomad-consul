@@ -16,6 +16,14 @@ systemd:
 storage:
   links:
   files:
+    - path: /etc/systemd/resolved.conf.d/consul.conf
+      contents:
+        inline: |
+          [Resolve]
+          DNS=127.0.0.1:8600
+          DNSSEC=false
+          Domains=~consul
+      mode: 0644
     - path: /etc/profile.d/opt-path.sh
       contents:
         inline: |

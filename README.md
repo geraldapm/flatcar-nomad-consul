@@ -23,11 +23,13 @@ This project provides shell scripts and Butane configuration templates to genera
 ├── hostlist/
 │   ├── apel.sh                       # Cluster "apel" inventory (virbr4, 192.168.104.0/24)
 │   ├── jeruk.sh                      # Cluster "jeruk" inventory (virbr5, 192.168.105.0/24)
-│   └── hostlist.sh.example           # Example inventory with manager and worker nodes
+│   └── hostlist.sh.example           # Example template — copy to hostlist/<clustername>.sh for a new environment
 ├── scripts/
 │   ├── ssh-generator.sh              # Generates Butane config to inject ~/.ssh/id_rsa(.pub) for root
 │   └── hosts-generator.sh            # Generates Butane /etc/hosts snippet from hostlist.sh
 ├── provision-cluster.sh              # Generates Ignition configs and provisions VMs for <clustername>
+├── start-cluster.sh                  # Starts existing VMs for <clustername>
+├── stop-cluster.sh                   # Stops VMs for <clustername>
 ├── cleanup-cluster.sh                # Destroys VMs and cleans up artifacts for <clustername>
 ├── generate-ignition.sh              # Compiles and merges Butane configs into ignition/<vm>.ign
 ├── reset-ignition.sh                 # Cleans up generated Ignition and Butane artifacts
@@ -85,7 +87,7 @@ Cluster inventories are defined under [`hostlist/`](./hostlist/), and VM specs a
 
 ## How It Works
 
-1. **Ignition Generation (`generate-ignition.sh`):** Reads the inventory from `$HOSTLIST` (default: `hostlist.sh`), merges `butane-config/butane-common.yaml`, the generated SSH config (`butane-autogen/butane-ssh.yaml`), `butane-config/butane-keepalived.yaml` (manager nodes only), `butane-config/butane-nomad-installer.yaml`, and `butane-config/butane-consul-installer.yaml` into `ignition/<vm>.ign`.
+1. **Ignition Generation (`generate-ignition.sh`):** Reads the inventory from `$HOSTLIST` (default: `./hostlist/hostlist.sh`), merges `butane-config/butane-common.yaml`, the generated SSH config (`butane-autogen/butane-ssh.yaml`), `butane-config/butane-keepalived.yaml` (manager nodes only), `butane-config/butane-nomad-installer.yaml`, and `butane-config/butane-consul-installer.yaml` into `ignition/<vm>.ign`.
 2. **VM Provisioning (`start-vm.sh --provision`):** Creates a 20 GB copy-on-write QCOW2 overlay disk for each VM backed by `images/flatcar_production_qemu_uefi_image.img` and boots it with `virt-install`, passing the Ignition file via QEMU `fw_cfg` (`opt/com.coreos/config`). A 10-second delay is inserted between VM launches so the primary manager boots first.
 3. **Keepalived VIP Setup (Managers):** Each manager downloads the Flatcar Keepalived sysext (`keepalived-v2.3.1-x86-64.raw`) from `extensions.flatcar.org`, symlinks it to `/etc/extensions/keepalived.raw`, configures `/etc/keepalived/keepalived.conf` for VRRP instance `VI_1` with `IP_FLOATING`, and registers a `systemd-sysupdate.service` drop-in. Because `.101` has the highest priority (`200`), it claims the Floating IP on boot and fails over to another manager (`100`) if unavailable.
 4. **Nomad & Consul Installation:** Every node downloads `nomad-2.1.1-x86-64.raw` and `consul-2.1.1-x86-64.raw` from `extensions.flatcar.org`, enables `nomad.service` and `consul.service`, and configures `systemd-sysupdate.service` drop-ins to keep both extensions updated automatically.
@@ -94,7 +96,13 @@ Cluster inventories are defined under [`hostlist/`](./hostlist/), and VM specs a
 
 Before provisioning, customize the environment as needed:
 
-- **Cluster Inventories ([`hostlist/`](./hostlist/)):** Copy [`hostlist/hostlist.sh.example`](./hostlist/hostlist.sh.example) to `hostlist/<clustername>.sh` and update `IP_NETWORK_IFACE`, `IP_SUBNET`, `IP_GATEWAY`, `IP_FLOATING`, and the `hostlist` node entries. Ensure manager hostnames include `mgr`.
+- **Create a New Cluster Environment ([`hostlist/hostlist.sh.example`](./hostlist/hostlist.sh.example)):** [`hostlist/hostlist.sh.example`](./hostlist/hostlist.sh.example) is the example cluster configuration. Copy it to `hostlist/<clustername>.sh` to define a new environment:
+
+  ```bash
+  cp hostlist/hostlist.sh.example hostlist/<clustername>.sh
+  ```
+
+  Then edit `hostlist/<clustername>.sh` to set `IP_NETWORK_IFACE`, `IP_SUBNET`, `IP_GATEWAY`, `IP_FLOATING`, and the `hostlist` node entries (ensure manager hostnames include `mgr`).
 - **Guest Interface ([`generate-ignition.sh`](./generate-ignition.sh)):** Update `INTERFACE_NAME` (default: `eth0`) if your Flatcar VMs use a different network interface name.
 - **VM Resources & Bridge ([`start-vm.sh`](./start-vm.sh)):** Adjust `VCPU`, `MEMORY_MB`, `NETWORK_IFACE` (default: `virbr4`), or disk size (`20G`).
 - **Keepalived ([`butane-config/butane-keepalived.yaml`](./butane-config/butane-keepalived.yaml)):** Change the default VRRP `auth_pass` (`keepalivedpassword`), `virtual_router_id` (`51`), or Keepalived sysext version (`v2.3.1`) as needed.
@@ -116,17 +124,28 @@ mkdir -p images
 wget -c https://stable.release.flatcar-linux.net/amd64-usr/current/flatcar_production_qemu_uefi_image.img -O images/flatcar_production_qemu_uefi_image.img
 ```
 
-### 2. Provision a Cluster
+### 2. Create a Cluster Inventory (Optional)
 
-Use [`provision-cluster.sh`](./provision-cluster.sh) with a cluster name matching a file in `hostlist/<clustername>.sh` (for example, `apel` or `jeruk`). This generates the Ignition configs (`generate-ignition.sh --init`) and provisions all VMs (`start-vm.sh --provision`):
+To create a new cluster environment, copy [`hostlist/hostlist.sh.example`](./hostlist/hostlist.sh.example) to `hostlist/<clustername>.sh` and customize its subnet, bridge, floating IP, and node list:
+
+```bash
+cp hostlist/hostlist.sh.example hostlist/mycluster.sh
+```
+
+You can also use the pre-configured [`apel`](./hostlist/apel.sh) or [`jeruk`](./hostlist/jeruk.sh) inventories directly.
+
+### 3. Provision a Cluster
+
+Use [`provision-cluster.sh`](./provision-cluster.sh) with a cluster name matching `hostlist/<clustername>.sh` (for example, `mycluster`, `apel`, or `jeruk`). This generates the Ignition configs (`generate-ignition.sh --init`) and provisions all VMs (`start-vm.sh --provision`):
+
+```bash
+bash provision-cluster.sh mycluster
+```
+
+Or provision the pre-configured clusters:
 
 ```bash
 bash provision-cluster.sh apel
-```
-
-Or provision a second cluster:
-
-```bash
 bash provision-cluster.sh jeruk
 ```
 
@@ -140,7 +159,7 @@ bash generate-ignition.sh --init
 bash start-vm.sh --provision
 ```
 
-### 3. Verify the Nodes
+### 4. Verify the Nodes
 
 Once the VMs finish booting, SSH into a manager node (or the cluster Floating IP) to verify Nomad, Consul, and Keepalived:
 
@@ -166,16 +185,18 @@ journalctl -u keepalived.service   # On manager nodes
   bash cleanup-cluster.sh apel
   ```
 
-- **Stop VMs** (powers off VMs and removes the Ignition `fwcfg` sysinfo entry so Ignition does not re-run on subsequent starts):
+- **Start existing VMs for a cluster:**
 
   ```bash
-  HOSTLIST="./hostlist/apel.sh" bash stop-vm.sh
+  bash start-cluster.sh apel
   ```
 
-- **Start existing VMs:**
+- **Stop VMs for a cluster** (or run `stop-vm.sh` directly, which powers off VMs and removes the Ignition `fwcfg` sysinfo entry so Ignition does not re-run on subsequent starts):
 
   ```bash
-  HOSTLIST="./hostlist/apel.sh" bash start-vm.sh
+  bash stop-cluster.sh apel
+  # or:
+  HOSTLIST="./hostlist/apel.sh" bash stop-vm.sh
   ```
 
 - **Reset generated Ignition files:**

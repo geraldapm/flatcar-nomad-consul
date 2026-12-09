@@ -2,7 +2,9 @@
 
 PATH=$PATH:$(pwd)
 
-HOSTLIST_FILE="${HOSTLIST:-hostlist.sh}"
+HOSTLIST_FILE="${HOSTLIST:-./hostlist/hostlist.sh}"
+NOMAD_CLUSTERNAME=${CLUSTERNAME:-dc1}
+CONSUL_CLUSTERNAME=${CLUSTERNAME:-dc1}
 
 if [[ -f "$HOSTLIST_FILE" ]]; then
     echo "File found: $HOSTLIST_FILE"
@@ -42,6 +44,8 @@ bash ./scripts/hosts-generator.sh
 bash ./scripts/ssh-generator.sh
 
 fi
+
+mgr_cluster_list=$(echo "$hostlist" | grep "mgr" | awk '{print "\""$1 "\", "}' | tr -d '\n' |  sed 's/,.$//')
 
 for vm in ${vms[*]}; do 
     IP_ADDR="$(echo "$hostlist" | grep $vm | awk '{print $1}')"

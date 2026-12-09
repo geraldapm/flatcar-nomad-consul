@@ -6,6 +6,7 @@ if [[ "$#" -ne 1 ]]; then
 fi
 
 export HOSTLIST="./hostlist/$1.sh"
+export CLUSTERNAME="$1"
 
 bash generate-ignition.sh --init
 bash start-vm.sh --provision

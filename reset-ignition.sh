@@ -2,7 +2,7 @@
 
 PATH=$PATH:$(pwd)
 
-HOSTLIST_FILE="${HOSTLIST:-hostlist.sh}"
+HOSTLIST_FILE="${HOSTLIST:-./hostlist/hostlist.sh}"
 
 if [[ -f "$HOSTLIST_FILE" ]]; then
     echo "File found: $HOSTLIST_FILE"
