@@ -18,10 +18,6 @@ storage:
           name       = "###HOSTNAME###"
           bind_addr  = "###IP_ADDRESS###"
 
-          addresses {
-            http = "127.0.0.1"
-          }
-
           client {
             enabled = true
             server_join {

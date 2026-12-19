@@ -26,10 +26,6 @@ storage:
             cni_path = "/opt/cni/bin"
           }
 
-          addresses {
-            http = "0.0.0.0"
-          }
-
           ports {
             http = 4646
             rpc  = 4647

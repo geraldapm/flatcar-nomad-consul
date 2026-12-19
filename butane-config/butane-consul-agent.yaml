@@ -28,7 +28,6 @@ storage:
           data_dir   = "/var/lib/consul"
           node_name  = "###HOSTNAME###"
           server     = false
-          bootstrap_expect = 3
 
           bind_addr   = "###IP_ADDRESS###"
           client_addr = "0.0.0.0"
