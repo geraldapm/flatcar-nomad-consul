@@ -25,6 +25,23 @@ storage:
             }
           }
 
+          addresses {
+            http = "0.0.0.0"
+          }
+
+          ports {
+            http = 4646
+            rpc  = 4647
+            serf = 4648
+          }
+
+          ui {
+            enabled = true
+            consul {
+              ui_url = "https://###IP_ADDRESS###:8501/ui"
+            }
+          }
+
           server {
             enabled          = true
             bootstrap_expect = 3
@@ -62,5 +79,5 @@ storage:
             key_file  = "/etc/nomad.d/tls/global-server-nomad-key.pem"
 
             verify_server_hostname = true
-            verify_https_client    = true
+            verify_https_client    = false
           }

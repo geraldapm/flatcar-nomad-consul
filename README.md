@@ -22,6 +22,7 @@ This project provides shell scripts and Butane configuration templates to genera
 │   ├── butane-nomad-installer.yaml   # Nomad sysext (2.1.1), service link, and sysupdate drop-in
 │   ├── butane-nomad-server.yaml      # Nomad server + client config, mTLS, and Consul integration
 │   ├── butane-nomad-agent.yaml       # Nomad client (worker) config, mTLS, and Consul integration
+│   ├── butane-nomad-bootstrap.yaml   # Systemd unit to bootstrap Nomad ACLs deterministically
 │   ├── butane-consul-installer.yaml  # Consul sysext (2.1.1), service link, and sysupdate drop-in
 │   ├── butane-consul-server.yaml     # Consul server config, gossip encryption, ACLs, and TLS
 │   ├── butane-consul-agent.yaml      # Consul agent (worker) config, gossip encryption, ACLs, and TLS
@@ -34,10 +35,9 @@ This project provides shell scripts and Butane configuration templates to genera
 │   ├── ssh-generator.sh              # Generates Butane config to inject ~/.ssh/id_rsa(.pub) for root
 │   ├── hosts-generator.sh            # Generates Butane /etc/hosts snippet from hostlist.sh
 │   ├── consul-cert-generator.sh      # Generates Consul CA & server TLS certs into certs/ and butane-autogen/
-│   ├── nomad-cert-generator.sh       # Generates Nomad CA & server TLS certs into certs/ and butane-autogen/
-│   ├── consul-config-generator.sh    # Standalone Consul config Butane generator helper
-│   └── nomad-config-generator.sh     # Standalone Nomad config Butane generator helper
+│   └── nomad-cert-generator.sh       # Generates Nomad CA & server TLS certs into certs/ and butane-autogen/
 ├── provision-cluster.sh              # Generates Ignition configs and provisions VMs for <clustername>
+├── export-auth-cluster.sh            # Exports Consul & Nomad TLS/ACL env vars for <clustername>
 ├── start-cluster.sh                  # Starts existing VMs for <clustername>
 ├── stop-cluster.sh                   # Stops VMs for <clustername>
 ├── cleanup-cluster.sh                # Destroys VMs and cleans up artifacts for <clustername>
@@ -123,9 +123,9 @@ Cluster inventories are defined under [`hostlist/`](./hostlist/), and VM specs a
 1. **Ignition & TLS Generation (`generate-ignition.sh`):**
    - Reads the inventory from `$HOSTLIST` (default: `./hostlist/hostlist.sh`) and uses `$CLUSTERNAME` (default: `dc1`) as the Consul/Nomad datacenter name.
    - When `--init` is supplied, runs [`scripts/hosts-generator.sh`](./scripts/hosts-generator.sh), [`scripts/ssh-generator.sh`](./scripts/ssh-generator.sh), [`scripts/consul-cert-generator.sh`](./scripts/consul-cert-generator.sh), and [`scripts/nomad-cert-generator.sh`](./scripts/nomad-cert-generator.sh) to generate SSH keys, Consul CA/server TLS certificates (`certs/consul-agent-ca.pem`, `certs/<cluster>-server-consul-0*.pem`), and Nomad CA/server TLS certificates (`certs/nomad-agent-ca.pem`, `certs/global-server-nomad*.pem`) with SANs for all `mgr` hostnames and IPs, writing `butane-autogen/butane-consul-tls.yaml` and `butane-autogen/butane-nomad-tls.yaml`.
-   - Generates cluster-wide gossip encryption keys (`consul keygen`, `nomad operator gossip keyring generate`) and ACL tokens (`CONSUL_ACL_BOOTSTRAP_TOKEN`, `NOMAD_SERVER_TOKEN`, `NOMAD_CLIENT_TOKEN`), printing the tokens to stdout.
+   - Generates cluster-wide gossip encryption keys (`consul keygen`, `nomad operator gossip keyring generate`) and ACL tokens (`CONSUL_ACL_BOOTSTRAP_TOKEN`, `NOMAD_ACL_BOOTSTRAP_TOKEN`, `NOMAD_SERVER_TOKEN`, `NOMAD_CLIENT_TOKEN`), saving the Consul and Nomad bootstrap tokens to `certs/<cluster>-consul-bootstrap-token.txt` and `certs/<cluster>-nomad-bootstrap-token.txt` and printing the tokens to stdout.
    - Merges the base OS, SSH, installer, TLS, and role-specific Butane configs into `ignition/<vm>.ign`:
-     - **Primary manager (`<subnet-prefix>.101`):** Keepalived (`200`), `butane-consul-server.yaml`, `butane-nomad-server.yaml`, and `butane-consul-bootstrap.yaml`.
+     - **Primary manager (`<subnet-prefix>.101`):** Keepalived (`200`), `butane-consul-server.yaml`, `butane-nomad-server.yaml`, `butane-consul-bootstrap.yaml`, and `butane-nomad-bootstrap.yaml`.
      - **Secondary managers (`mgr` in hostname):** Keepalived (`100`), `butane-consul-server.yaml`, and `butane-nomad-server.yaml`.
      - **Workers (other hostnames):** `butane-consul-agent.yaml` and `butane-nomad-agent.yaml` (no Keepalived).
 2. **VM Provisioning (`start-vm.sh --provision`):** Creates a 20 GB copy-on-write QCOW2 overlay disk for each VM backed by `images/flatcar_production_qemu_uefi_image.img` and boots it with `virt-install`, passing the Ignition file via QEMU `fw_cfg` (`opt/com.coreos/config`). A 10-second delay is inserted between VM launches so the primary manager boots first.
@@ -135,6 +135,7 @@ Cluster inventories are defined under [`hostlist/`](./hostlist/), and VM specs a
    - Consul TLS certificates are installed in `/etc/consul.d/tls/` with `verify_incoming`, `verify_outgoing`, `verify_server_hostname`, and `auto_encrypt` enabled, alongside ACLs (`default_policy = "deny"`).
    - Nomad mTLS certificates are installed in `/etc/nomad.d/tls/` with `http = true`, `rpc = true`, `verify_server_hostname = true`, and `verify_https_client = true`, and Nomad connects to Consul over HTTPS (`127.0.0.1:8501`).
    - On the primary manager, `consul-nomad-acl-bootstrap.service` runs `/opt/bin/bootstrap-consul-nomad-acl.sh` once Consul ACLs are ready to pre-seed the `nomad-server` and `nomad-client` Consul ACL policies and tokens, then removes the script.
+   - Also on the primary manager, `nomad-acl-bootstrap.service` waits for Nomad Raft quorum and runs `nomad acl bootstrap /etc/nomad.d/bootstrap.token` to deterministically initialize Nomad ACLs, then removes the token file.
 
 ## Configuration
 
@@ -206,9 +207,25 @@ bash start-vm.sh --provision
 
 > **Tip:** Save the `Consul Bootstrap token`, `Nomad Server token`, and `Nomad Client token` printed by `generate-ignition.sh` if you need to authenticate CLI or UI requests later.
 
-### 4. Verify the Nodes
+### 4. Export CLI Authentication & Verify the Cluster
 
-Once the VMs finish booting, SSH into a manager node (or the cluster Floating IP) to verify Nomad, Consul, and Keepalived:
+Use [`export-auth-cluster.sh`](./export-auth-cluster.sh) (sourced into your current shell) to export the Consul and Nomad TLS/ACL environment variables (`CONSUL_HTTP_ADDR`, `CONSUL_CACERT`, `CONSUL_CLIENT_CERT`, `CONSUL_CLIENT_KEY`, `CONSUL_HTTP_TOKEN`, `NOMAD_ADDR`, `NOMAD_CACERT`, `NOMAD_CLIENT_CERT`, `NOMAD_CLIENT_KEY`, `NOMAD_TOKEN`) using the certificates and bootstrap tokens saved under `certs/`:
+
+```bash
+source export-auth-cluster.sh apel
+```
+
+Sourcing the script automatically verifies connectivity by running `consul acl token list` and `nomad acl token self`, after which you can run `consul` and `nomad` CLI commands directly from your host:
+
+```bash
+consul members
+nomad server members
+nomad node status
+```
+
+> **Note:** [`export-auth-cluster.sh`](./export-auth-cluster.sh) currently points `CONSUL_HTTP_ADDR` and `NOMAD_ADDR` to `192.168.104.101`; update those addresses if targeting a different cluster subnet.
+
+You can also SSH into a manager node (or the cluster Floating IP) to check services and logs:
 
 ```bash
 ssh root@192.168.104.99 "systemctl status nomad consul keepalived"
@@ -216,28 +233,13 @@ ssh root@192.168.104.101 "nomad version && consul version"
 ssh root@192.168.104.101 "ip addr show eth0"
 ```
 
-To query Nomad over mTLS on a manager node:
-
-```bash
-ssh root@192.168.104.101 "NOMAD_ADDR=https://127.0.0.1:4646 \
-  NOMAD_CACERT=/etc/nomad.d/tls/nomad-agent-ca.pem \
-  NOMAD_CLIENT_CERT=/etc/nomad.d/tls/global-server-nomad.pem \
-  NOMAD_CLIENT_KEY=/etc/nomad.d/tls/global-server-nomad-key.pem \
-  nomad server members"
-```
-
-To query Consul with the bootstrap ACL token on a manager node:
-
-```bash
-ssh root@192.168.104.101 "CONSUL_HTTP_TOKEN=<CONSUL_ACL_BOOTSTRAP_TOKEN> consul members"
-```
-
-You can also inspect service and ACL bootstrap logs on any node with:
+Inspect service and ACL bootstrap logs on any node with:
 
 ```bash
 journalctl -u nomad.service
 journalctl -u consul.service
 journalctl -u consul-nomad-acl-bootstrap.service   # On primary manager (.101)
+journalctl -u nomad-acl-bootstrap.service          # On primary manager (.101)
 journalctl -u keepalived.service                   # On manager nodes
 ```
 

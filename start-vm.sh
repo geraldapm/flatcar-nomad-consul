@@ -27,7 +27,7 @@ IGNITION_DIR=$CURRENT_DIR/ignition
 ### VM Specs
 VCPU=2
 MEMORY_MB=4096
-NETWORK_IFACE=virbr4
+NETWORK_IFACE=${IP_NETWORK_IFACE:-virbr0}
 
 
 for vm in ${vms[*]}; do 

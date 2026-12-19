@@ -30,11 +30,20 @@ storage:
           server     = true
           bootstrap_expect = 3
 
-          bind_addr   = "###IP_ADDRESS###" # CHANGE TO NODE PRIVATE IP
-          client_addr = "127.0.0.1"
+          bind_addr   = "###IP_ADDRESS###"
+          client_addr = "0.0.0.0"
           retry_join  = [###CONSUL_CLUSTER_LIST###]
 
           encrypt = "###CONSUL_ENCRYPT###"
+
+          ports {
+            http  = 8500
+            https = 8501
+          }
+
+          ui_config {
+            enabled = true
+          }
 
           acl {
             enabled        = true

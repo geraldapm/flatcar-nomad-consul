@@ -18,6 +18,10 @@ storage:
           name       = "###HOSTNAME###"
           bind_addr  = "###IP_ADDRESS###"
 
+          addresses {
+            http = "127.0.0.1"
+          }
+
           client {
             enabled = true
             server_join {
@@ -25,8 +29,21 @@ storage:
             }
           }
 
+          ports {
+            http = 4646
+            rpc  = 4647
+            serf = 4648
+          }
+
           acl {
             enabled = true
+          }
+
+          ui {
+            enabled = true
+            consul {
+              ui_url = "https://###IP_ADDRESS###:8501/ui"
+            }
           }
 
           consul {

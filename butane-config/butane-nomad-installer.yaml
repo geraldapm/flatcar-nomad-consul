@@ -2,6 +2,13 @@ variant: flatcar
 version: 1.1.0
 storage:
   files:
+    - path: /etc/sysctl.d/bridge.conf
+      mode: 0644
+      contents:
+        inline: |
+          net.bridge.bridge-nf-call-arptables = 1
+          net.bridge.bridge-nf-call-ip6tables = 1
+          net.bridge.bridge-nf-call-iptables = 1
     - path: /opt/extensions/nomad/nomad-2.1.1-x86-64.raw
       mode: 0644
       contents:
@@ -18,6 +25,26 @@ storage:
       hard: false
 systemd:
   units:
+    - name: install-cni-plugins.service
+      enabled: true
+      contents: |
+        [Unit]
+        Description=Install CNI and consul-cni plugins
+        Wants=network-online.target
+        After=network-online.target
+        ConditionPathExists=!/opt/cni/bin/consul-cni
+
+        [Service]
+        Type=oneshot
+        RemainAfterExit=yes
+        ExecStartPre=/usr/bin/mkdir -p /opt/cni/bin
+        # Install standard CNI plugins (required for bridge networking)
+        ExecStart=/usr/bin/bash -c 'curl -sSL https://github.com/containernetworking/plugins/releases/download/v1.10.0/cni-plugins-linux-amd64-v1.10.0.tgz | tar -C /opt/cni/bin -xz'
+        # Install consul-cni binary
+        ExecStart=/usr/bin/bash -c 'curl -sSL -o /tmp/consul-cni.zip https://releases.hashicorp.com/consul-cni/2.1.1/consul-cni_2.1.1_linux_amd64.zip && unzip -o /tmp/consul-cni.zip -d /opt/cni/bin -x LICENSE.txt && rm /tmp/consul-cni.zip'
+
+        [Install]
+        WantedBy=multi-user.target
     - name: systemd-sysupdate.timer
       enabled: true
     - name: systemd-sysupdate.service

@@ -17,7 +17,7 @@ source $HOSTLIST_FILE
 # Define the VM names array
 vms=($(echo "$hostlist" | awk '{print $2}'))
 
-### Define the first manager IP to init the kubeadm cluster
+### Define the first manager IP to init the cluster
 IP_RANGE_MANAGER1="$(echo $IP_SUBNET | cut -d. -f1-3).101"
 
 ### Define the default directory gen
@@ -64,6 +64,7 @@ CONSUL_KEYGEN=$(consul keygen)
 
 ### Nomad Generator Block
 NOMAD_CLUSTERNAME=${CLUSTERNAME:-dc1}
+NOMAD_ACL_BOOTSTRAP_TOKEN=$(uuidgen)
 NOMAD_SERVER_TOKEN=$(uuidgen)
 NOMAD_CLIENT_TOKEN=$(uuidgen)
 NOMAD_SERVER_CLUSTERLIST=$(echo "$hostlist" | grep $NODE_SERVER_STRING | awk '{print "\""$1 ":4648\", "}' | tr -d '\n' |  sed 's/,.$//')
@@ -73,9 +74,13 @@ NOMAD_GOSSIP_KEY=$(nomad operator gossip keyring generate)
 ### Print Current state of Token:
 echo ""
 echo "Consul Bootstrap token: $CONSUL_ACL_BOOTSTRAP_TOKEN"
+echo "Nomad Bootstrap token: $CONSUL_ACL_BOOTSTRAP_TOKEN"
 echo "Nomad Server token: $NOMAD_SERVER_TOKEN"
 echo "Nomad Client token: $NOMAD_CLIENT_TOKEN"
 echo ""
+
+echo $CONSUL_ACL_BOOTSTRAP_TOKEN > certs/$CONSUL_CLUSTERNAME-consul-bootstrap-token.txt
+echo $NOMAD_ACL_BOOTSTRAP_TOKEN > certs/$NOMAD_CLUSTERNAME-nomad-bootstrap-token.txt
 
 ### Ignition per-vm generate
 for vm in ${vms[*]}; do 
@@ -155,6 +160,10 @@ for vm in ${vms[*]}; do
                     $(cat $BUTANE_STATIC_DIR/butane-consul-bootstrap.yaml \
                         | sed "s+###SERVER_TOKEN###+$NOMAD_SERVER_TOKEN+g" \
                         | sed "s+###CLIENT_TOKEN###+$NOMAD_CLIENT_TOKEN+g" \
+                        | butane)
+                - inline: |-
+                    $(cat $BUTANE_STATIC_DIR/butane-nomad-bootstrap.yaml \
+                        | sed "s+###NOMAD_ACL_TOKEN_BOOTSTRAP###+$NOMAD_ACL_BOOTSTRAP_TOKEN+g" \
                         | butane)
 EOF
 

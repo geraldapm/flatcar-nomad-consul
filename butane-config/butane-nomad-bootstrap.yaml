@@ -1,0 +1,47 @@
+variant: flatcar
+version: 1.1.0
+storage:
+  files:
+    # Pre-generated UUIDv4 for Nomad bootstrap
+    - path: /etc/nomad.d/bootstrap.token
+      mode: 0600
+      contents:
+        inline: |
+          ###NOMAD_ACL_TOKEN_BOOTSTRAP###
+
+systemd:
+  units:
+    - name: nomad-acl-bootstrap.service
+      enabled: true
+      contents: |
+        [Unit]
+        Description=Bootstrap Nomad ACL with Deterministic Token
+        Wants=network-online.target nomad.service
+        After=network-online.target nomad.service
+        # Skip if already bootstrapped on previous boot
+        ConditionPathExists=!/var/lib/nomad/.acl_bootstrapped
+
+        [Service]
+        Type=oneshot
+        RemainAfterExit=yes
+        Environment="NOMAD_ADDR=https://127.0.0.1:4646"
+        Environment="NOMAD_CACERT=/etc/nomad.d/tls/nomad-agent-ca.pem"
+        Environment="NOMAD_CLIENT_CERT=/etc/nomad.d/tls/global-server-nomad.pem"
+        Environment="NOMAD_CLIENT_KEY=/etc/nomad.d/tls/global-server-nomad-key.pem"
+        ExecStart=/bin/sh -c ' \
+          until curl -sf \
+            --cacert "$NOMAD_CACERT" \
+            --cert "$NOMAD_CLIENT_CERT" \
+            --key "$NOMAD_CLIENT_KEY" \
+            "$NOMAD_ADDR/v1/status/leader" | grep -q ":"; do \
+            echo "Waiting for Nomad Raft quorum..."; sleep 3; \
+          done; \
+          if nomad acl bootstrap /etc/nomad.d/bootstrap.token; then \
+            touch /var/lib/nomad/.acl_bootstrapped; \
+          else \
+            echo "Bootstrap already completed or failed"; \
+          fi'
+        ExecStartPost=/bin/rm -f /etc/nomad.d/bootstrap.token
+
+        [Install]
+        WantedBy=multi-user.target
