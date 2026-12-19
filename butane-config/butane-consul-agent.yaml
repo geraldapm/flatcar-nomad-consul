@@ -71,6 +71,3 @@ storage:
             }
           }
           enable_local_script_checks = true
-          auto_encrypt {
-            allow_tls = true
-          }
