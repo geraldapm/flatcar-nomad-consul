@@ -27,7 +27,7 @@ storage:
           datacenter = "###CONSUL_CLUSTER###"
           data_dir   = "/var/lib/consul"
           node_name  = "###HOSTNAME###"
-          server     = true
+          server     = false
           bootstrap_expect = 3
 
           bind_addr   = "###IP_ADDRESS###"
@@ -35,10 +35,14 @@ storage:
           retry_join  = [###CONSUL_CLUSTER_LIST###]
 
           encrypt = "###CONSUL_ENCRYPT###"
-
+          connect {
+            enabled = true
+          }
           ports {
-            http  = 8500
-            https = 8501
+            http      = 8500
+            grpc      = 8502
+            grpc_tls  = 8503
+            https     = 8501
           }
 
           ui_config {
@@ -54,17 +58,20 @@ storage:
 
           tls {
             defaults {
-              ca_file   = "/etc/consul.d/tls/consul-agent-ca.pem"
-              cert_file = "/etc/consul.d/tls/###CONSUL_CLUSTER###-server-consul-0.pem"
-              key_file  = "/etc/consul.d/tls/###CONSUL_CLUSTER###-server-consul-0-key.pem"
+              ca_file         = "/etc/consul.d/tls/consul-agent-ca.pem"
+              cert_file       = "/etc/consul.d/tls/###CONSUL_CLUSTER###-client-consul-0.pem"
+              key_file        = "/etc/consul.d/tls/###CONSUL_CLUSTER###-client-consul-0-key.pem"
               verify_incoming = true
               verify_outgoing = true
+            }
+            grpc {
+              verify_incoming = false
             }
             internal_rpc {
               verify_server_hostname = true
             }
           }
-
+          enable_local_script_checks = true
           auto_encrypt {
             allow_tls = true
           }

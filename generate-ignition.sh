@@ -130,10 +130,10 @@ for vm in ${vms[*]}; do
                     $(cat $BUTANE_STATIC_DIR/butane-consul-installer.yaml \
                         | butane)
                 - inline: |-
-                    $(cat $BUTANE_AUTOGEN_DIR/butane-nomad-tls.yaml \
+                    $(cat $BUTANE_AUTOGEN_DIR/butane-nomad-server-tls.yaml \
                         | butane)
                 - inline: |-
-                    $(cat $BUTANE_AUTOGEN_DIR/butane-consul-tls.yaml \
+                    $(cat $BUTANE_AUTOGEN_DIR/butane-consul-server-tls.yaml \
                         | butane)
                 - inline: |-
                     $(cat $BUTANE_STATIC_DIR/butane-consul-server.yaml \
@@ -198,10 +198,10 @@ EOF
                     $(cat $BUTANE_STATIC_DIR/butane-consul-installer.yaml \
                         | butane)
                 - inline: |-
-                    $(cat $BUTANE_AUTOGEN_DIR/butane-nomad-tls.yaml \
+                    $(cat $BUTANE_AUTOGEN_DIR/butane-nomad-server-tls.yaml \
                         | butane)
                 - inline: |-
-                    $(cat $BUTANE_AUTOGEN_DIR/butane-consul-tls.yaml \
+                    $(cat $BUTANE_AUTOGEN_DIR/butane-consul-server-tls.yaml \
                         | butane)
                 - inline: |-
                     $(cat $BUTANE_STATIC_DIR/butane-consul-server.yaml \
@@ -249,10 +249,10 @@ EOF
                     $(cat $BUTANE_STATIC_DIR/butane-consul-installer.yaml \
                         | butane)
                 - inline: |-
-                    $(cat $BUTANE_AUTOGEN_DIR/butane-nomad-tls.yaml \
+                    $(cat $BUTANE_AUTOGEN_DIR/butane-nomad-client-tls.yaml \
                         | butane)
                 - inline: |-
-                    $(cat $BUTANE_AUTOGEN_DIR/butane-consul-tls.yaml \
+                    $(cat $BUTANE_AUTOGEN_DIR/butane-consul-client-tls.yaml \
                         | butane)
                 - inline: |-
                     $(cat $BUTANE_STATIC_DIR/butane-consul-agent.yaml \

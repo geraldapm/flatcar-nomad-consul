@@ -10,6 +10,15 @@ storage:
           DNS=127.0.0.1:8600
           DNSSEC=false
           Domains=~consul
+          DNSStubListener=yes
+          DNSStubListenerExtra=172.17.0.1
+    - path: /etc/docker/daemon.json
+      mode: 0644
+      contents:
+        inline: |
+          {
+            "dns": ["172.17.0.1"]
+          }
     - path: /opt/extensions/consul/consul-2.1.1-x86-64.raw
       mode: 0644
       contents:
