@@ -1,7 +1,15 @@
 variant: fcos
 version: 1.5.0
 passwd:
+  groups:
+    - name: consul
+      system: true
   users:
+    - name: consul
+      system: true
+      primary_group: consul
+      no_create_home: true
+      shell: /sbin/nologin
     - name: root
       ### Generate password -> openssl passwd -6 -salt "test"
       password_hash: $6$test$rqVNhXeFVHA3yzsfap9jTZMTkLuPQpsQMF2HWUfpcXYKyP9IPgte4frtqcgvNChjljNZVI1ygiG/q8xGUKJWp0

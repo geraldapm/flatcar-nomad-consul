@@ -7,7 +7,8 @@ indent="          "
 
 ### Edit with list of hosts that will be inserted into /etc/hosts
 
-source hostlist.sh
+HOSTLIST_FILE="${HOSTLIST:-./hostlist/hostlist.sh}"
+source $HOSTLIST_FILE
 
 hostlist_parsed=$(echo "$hostlist" | sed "s/^/${indent}/")
 

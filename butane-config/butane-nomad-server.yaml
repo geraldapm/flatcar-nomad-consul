@@ -1,0 +1,66 @@
+variant: fcos
+version: 1.5.0
+storage:
+  files:
+    - path: /etc/nomad.d/consul-token.hcl
+      mode: 0600
+      contents:
+        inline: |
+          consul {
+            token = "###CONSUL_TOKEN###"
+          }
+    - path: /etc/nomad.d/nomad.hcl
+      mode: 0640
+      contents:
+        inline: |
+          datacenter = "###NOMAD_CLUSTER###"
+          data_dir   = "/var/lib/nomad"
+          name       = "###HOSTNAME###"
+          bind_addr  = "###IP_ADDRESS###"
+
+          client {
+            enabled = true
+            server_join {
+              retry_join = [###NOMAD_CLIENT_CLUSTER_LIST###]
+            }
+          }
+
+          server {
+            enabled          = true
+            bootstrap_expect = 3
+            encrypt          = "###NOMAD_GOSSIP###"
+            # Explicit peer join since Consul integration is removed
+            server_join {
+              retry_join = [###NOMAD_SERVER_CLUSTER_LIST###]
+            }
+          }
+
+          acl {
+            enabled = true
+          }
+
+          consul {
+            address             = "127.0.0.1:8501"
+            ssl                 = true
+            verify_ssl          = true
+            ca_file   = "/etc/consul.d/tls/consul-agent-ca.pem"
+            cert_file = "/etc/consul.d/tls/###CONSUL_CLUSTER###-server-consul-0.pem"
+            key_file  = "/etc/consul.d/tls/###CONSUL_CLUSTER###-server-consul-0-key.pem"
+            server_service_name = "nomad-server"
+            client_service_name = "nomad-client"
+            auto_advertise      = true
+            server_auto_join    = true
+            client_auto_join    = true
+          }
+
+          tls {
+            http = true
+            rpc  = true
+
+            ca_file   = "/etc/nomad.d/tls/nomad-agent-ca.pem"
+            cert_file = "/etc/nomad.d/tls/global-server-nomad.pem"
+            key_file  = "/etc/nomad.d/tls/global-server-nomad-key.pem"
+
+            verify_server_hostname = true
+            verify_https_client    = true
+          }

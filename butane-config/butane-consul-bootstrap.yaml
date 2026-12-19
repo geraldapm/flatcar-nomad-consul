@@ -1,0 +1,81 @@
+variant: flatcar
+version: 1.1.0
+storage:
+  files:
+    - path: /opt/bin/bootstrap-consul-nomad-acl.sh
+      mode: 0700
+      user:
+        name: consul
+      group:
+        name: consul
+      contents:
+        inline: |
+          #!/bin/sh
+          set -eu
+
+          export CONSUL_HTTP_ADDR="http://127.0.0.1:8500"
+          export CONSUL_HTTP_TOKEN=$(awk -F'"' '/initial_management/ {print $2}' /etc/consul.d/acl-token.hcl)
+
+          NOMAD_SERVER_TOKEN="###SERVER_TOKEN###"
+          NOMAD_CLIENT_TOKEN="###CLIENT_TOKEN###"
+
+          until consul acl token list >/dev/null 2>&1; do
+            echo "Waiting for Consul ACL API..."
+            sleep 3
+          done
+
+          # 1. Nomad Server policy & pre-seeded token
+          if ! consul acl policy read -name "nomad-server" >/dev/null 2>&1; then
+            consul acl policy create -name "nomad-server" -rules '
+              agent_prefix "" { policy = "read" }
+              node_prefix "" { policy = "read" }
+              service_prefix "" { policy = "write" }
+              acl = "write"
+            '
+          fi
+
+          if ! consul acl token list | grep -q "Nomad Server"; then
+            consul acl token create \
+              -description "Nomad Server" \
+              -policy-name "nomad-server" \
+              -secret "${NOMAD_SERVER_TOKEN}"
+          fi
+
+          # 2. Nomad Client (Worker) policy & pre-seeded token
+          if ! consul acl policy read -name "nomad-client" >/dev/null 2>&1; then
+            consul acl policy create -name "nomad-client" -rules '
+              agent_prefix "" { policy = "read" }
+              node_prefix "" { policy = "read" }
+              service_prefix "" { policy = "write" }
+            '
+          fi
+
+          if ! consul acl token list | grep -q "Nomad Client"; then
+            consul acl token create \
+              -description "Nomad Client" \
+              -policy-name "nomad-client" \
+              -secret "${NOMAD_CLIENT_TOKEN}"
+          fi
+
+          touch /var/lib/consul/.nomad_acl_bootstrapped
+
+systemd:
+  units:
+    - name: consul-nomad-acl-bootstrap.service
+      enabled: true
+      contents: |
+        [Unit]
+        Description=Pre-seed Consul ACL Policies and Tokens for Nomad
+        Wants=network-online.target consul.service
+        After=network-online.target consul.service
+        Before=consul-cleanup-acl-token.service
+        ConditionPathExists=!/var/lib/consul/.nomad_acl_bootstrapped
+
+        [Service]
+        Type=oneshot
+        RemainAfterExit=yes
+        ExecStart=/opt/bin/bootstrap-consul-nomad-acl.sh
+        ExecStartPost=/bin/rm -f /opt/bin/bootstrap-consul-nomad-acl.sh
+
+        [Install]
+        WantedBy=multi-user.target

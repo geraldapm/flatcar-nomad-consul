@@ -3,8 +3,6 @@
 PATH=$PATH:$(pwd)
 
 HOSTLIST_FILE="${HOSTLIST:-./hostlist/hostlist.sh}"
-NOMAD_CLUSTERNAME=${CLUSTERNAME:-dc1}
-CONSUL_CLUSTERNAME=${CLUSTERNAME:-dc1}
 
 if [[ -f "$HOSTLIST_FILE" ]]; then
     echo "File found: $HOSTLIST_FILE"
@@ -32,6 +30,8 @@ IGNITION_DIR=$CURRENT_DIR/ignition
 
 INTERFACE_NAME=eth0
 
+
+### NOTE: it will generate a new tls and its encryption key when --init is supplied.
 if [[ $1 == "--init" ]];
 then
 # create the generated butane directory
@@ -43,18 +43,48 @@ bash ./scripts/hosts-generator.sh
 ### Generate ssh butane config
 bash ./scripts/ssh-generator.sh
 
+### Generate consul tls cert
+bash ./scripts/consul-cert-generator.sh
+
+### Generate nomad tls cert
+bash ./scripts/nomad-cert-generator.sh
+
+### Generate consul config cert
+bash ./scripts/consul-cert-generator.sh
 fi
 
-mgr_cluster_list=$(echo "$hostlist" | grep "mgr" | awk '{print "\""$1 "\", "}' | tr -d '\n' |  sed 's/,.$//')
+# Set node role to manager/worker
+NODE_SERVER_STRING="mgr"
 
+### Consul Generator Block
+CONSUL_CLUSTERNAME=${CLUSTERNAME:-dc1}
+CONSUL_ACL_BOOTSTRAP_TOKEN=$(uuidgen)
+CONSUL_CLUSTERLIST=$(echo "$hostlist" | grep $NODE_SERVER_STRING | awk '{print "\""$1 "\", "}' | tr -d '\n' |  sed 's/,.$//')
+CONSUL_KEYGEN=$(consul keygen)
+
+### Nomad Generator Block
+NOMAD_CLUSTERNAME=${CLUSTERNAME:-dc1}
+NOMAD_SERVER_TOKEN=$(uuidgen)
+NOMAD_CLIENT_TOKEN=$(uuidgen)
+NOMAD_SERVER_CLUSTERLIST=$(echo "$hostlist" | grep $NODE_SERVER_STRING | awk '{print "\""$1 ":4648\", "}' | tr -d '\n' |  sed 's/,.$//')
+NOMAD_CLIENT_CLUSTERLIST=$(echo "$hostlist" | grep $NODE_SERVER_STRING | awk '{print "\""$1 ":4647\", "}' | tr -d '\n' |  sed 's/,.$//')
+NOMAD_GOSSIP_KEY=$(nomad operator gossip keyring generate)
+
+### Print Current state of Token:
+echo ""
+echo "Consul Bootstrap token: $CONSUL_ACL_BOOTSTRAP_TOKEN"
+echo "Nomad Server token: $NOMAD_SERVER_TOKEN"
+echo "Nomad Client token: $NOMAD_CLIENT_TOKEN"
+echo ""
+
+### Ignition per-vm generate
 for vm in ${vms[*]}; do 
     IP_ADDR="$(echo "$hostlist" | grep $vm | awk '{print $1}')"
     CIDR="$(echo $IP_SUBNET | cut -d'/' -f2)"
 
     echo "Generating ignition config for VM $vm with IP Address $IP_ADDR/$CIDR gateway $IP_GATEWAY"
 
-    # Set node role to manager/worker
-    NODE_SERVER_STRING="mgr"
+
     NODE_MODE="manager"
 
     if [[ "$vm" == *"$NODE_SERVER_STRING"*  ]]; then
@@ -94,6 +124,38 @@ for vm in ${vms[*]}; do
                 - inline: |-
                     $(cat $BUTANE_STATIC_DIR/butane-consul-installer.yaml \
                         | butane)
+                - inline: |-
+                    $(cat $BUTANE_AUTOGEN_DIR/butane-nomad-tls.yaml \
+                        | butane)
+                - inline: |-
+                    $(cat $BUTANE_AUTOGEN_DIR/butane-consul-tls.yaml \
+                        | butane)
+                - inline: |-
+                    $(cat $BUTANE_STATIC_DIR/butane-consul-server.yaml \
+                        | sed "s+###HOSTNAME###+$vm+g" \
+                        | sed "s+###IP_ADDRESS###+$IP_ADDR+g" \
+                        | sed "s+###CONSUL_ACL_BOOTSTRAP_TOKEN###+$CONSUL_ACL_BOOTSTRAP_TOKEN+g" \
+                        | sed "s+###CONSUL_CLUSTER###+$CONSUL_CLUSTERNAME+g" \
+                        | sed "s+###CONSUL_CLUSTER_LIST###+$CONSUL_CLUSTERLIST+g" \
+                        | sed "s|###CONSUL_ENCRYPT###|$CONSUL_KEYGEN|g" \
+                        | butane)
+
+                - inline: |-
+                    $(cat $BUTANE_STATIC_DIR/butane-nomad-server.yaml \
+                        | sed "s+###HOSTNAME###+$vm+g" \
+                        | sed "s+###IP_ADDRESS###+$IP_ADDR+g" \
+                        | sed "s+###CONSUL_TOKEN###+$NOMAD_SERVER_TOKEN+g" \
+                        | sed "s+###CONSUL_CLUSTER###+$CONSUL_CLUSTERNAME+g" \
+                        | sed "s+###NOMAD_CLUSTER###+$NOMAD_CLUSTERNAME+g" \
+                        | sed "s|###NOMAD_GOSSIP###|$NOMAD_GOSSIP_KEY|g" \
+                        | sed "s+###NOMAD_SERVER_CLUSTER_LIST###+$NOMAD_SERVER_CLUSTERLIST+g" \
+                        | sed "s+###NOMAD_CLIENT_CLUSTER_LIST###+$NOMAD_CLIENT_CLUSTERLIST+g" \
+                        | butane)
+                - inline: |-
+                    $(cat $BUTANE_STATIC_DIR/butane-consul-bootstrap.yaml \
+                        | sed "s+###SERVER_TOKEN###+$NOMAD_SERVER_TOKEN+g" \
+                        | sed "s+###CLIENT_TOKEN###+$NOMAD_CLIENT_TOKEN+g" \
+                        | butane)
 EOF
 
      elif [[ "$NODE_MODE" == "manager"  ]]; then
@@ -126,6 +188,32 @@ EOF
                 - inline: |-
                     $(cat $BUTANE_STATIC_DIR/butane-consul-installer.yaml \
                         | butane)
+                - inline: |-
+                    $(cat $BUTANE_AUTOGEN_DIR/butane-nomad-tls.yaml \
+                        | butane)
+                - inline: |-
+                    $(cat $BUTANE_AUTOGEN_DIR/butane-consul-tls.yaml \
+                        | butane)
+                - inline: |-
+                    $(cat $BUTANE_STATIC_DIR/butane-consul-server.yaml \
+                        | sed "s+###HOSTNAME###+$vm+g" \
+                        | sed "s+###IP_ADDRESS###+$IP_ADDR+g" \
+                        | sed "s+###CONSUL_ACL_BOOTSTRAP_TOKEN###+$CONSUL_ACL_BOOTSTRAP_TOKEN+g" \
+                        | sed "s+###CONSUL_CLUSTER###+$CONSUL_CLUSTERNAME+g" \
+                        | sed "s+###CONSUL_CLUSTER_LIST###+$CONSUL_CLUSTERLIST+g" \
+                        | sed "s|###CONSUL_ENCRYPT###|$CONSUL_KEYGEN|g" \
+                        | butane)
+                - inline: |-
+                    $(cat $BUTANE_STATIC_DIR/butane-nomad-server.yaml \
+                        | sed "s+###HOSTNAME###+$vm+g" \
+                        | sed "s+###IP_ADDRESS###+$IP_ADDR+g" \
+                        | sed "s+###CONSUL_TOKEN###+$NOMAD_SERVER_TOKEN+g" \
+                        | sed "s+###CONSUL_CLUSTER###+$CONSUL_CLUSTERNAME+g" \
+                        | sed "s+###NOMAD_CLUSTER###+$NOMAD_CLUSTERNAME+g" \
+                        | sed "s|###NOMAD_GOSSIP###|$NOMAD_GOSSIP_KEY|g" \
+                        | sed "s+###NOMAD_SERVER_CLUSTER_LIST###+$NOMAD_SERVER_CLUSTERLIST+g" \
+                        | sed "s+###NOMAD_CLIENT_CLUSTER_LIST###+$NOMAD_CLIENT_CLUSTERLIST+g" \
+                        | butane)
 EOF
     else
         cat << EOF > $BUTANE_GENERATED_DIR/butane-$vm.yaml
@@ -151,12 +239,38 @@ EOF
                 - inline: |-
                     $(cat $BUTANE_STATIC_DIR/butane-consul-installer.yaml \
                         | butane)
+                - inline: |-
+                    $(cat $BUTANE_AUTOGEN_DIR/butane-nomad-tls.yaml \
+                        | butane)
+                - inline: |-
+                    $(cat $BUTANE_AUTOGEN_DIR/butane-consul-tls.yaml \
+                        | butane)
+                - inline: |-
+                    $(cat $BUTANE_STATIC_DIR/butane-consul-agent.yaml \
+                        | sed "s+###HOSTNAME###+$vm+g" \
+                        | sed "s+###IP_ADDRESS###+$IP_ADDR+g" \
+                        | sed "s+###CONSUL_ACL_BOOTSTRAP_TOKEN###+$CONSUL_ACL_BOOTSTRAP_TOKEN+g" \
+                        | sed "s+###CONSUL_CLUSTER###+$CONSUL_CLUSTERNAME+g" \
+                        | sed "s+###CONSUL_CLUSTER_LIST###+$CONSUL_CLUSTERLIST+g" \
+                        | sed "s|###CONSUL_ENCRYPT###|$CONSUL_KEYGEN|g" \
+                        | butane)
+                - inline: |-
+                    $(cat $BUTANE_STATIC_DIR/butane-nomad-agent.yaml \
+                        | sed "s+###HOSTNAME###+$vm+g" \
+                        | sed "s+###IP_ADDRESS###+$IP_ADDR+g" \
+                        | sed "s+###CONSUL_TOKEN###+$NOMAD_SERVER_TOKEN+g" \
+                        | sed "s+###CONSUL_CLUSTER###+$CONSUL_CLUSTERNAME+g" \
+                        | sed "s+###NOMAD_CLUSTER###+$NOMAD_CLUSTERNAME+g" \
+                        | sed "s|###NOMAD_GOSSIP###|$NOMAD_GOSSIP_KEY|g" \
+                        | sed "s+###NOMAD_SERVER_CLUSTER_LIST###+$NOMAD_SERVER_CLUSTERLIST+g" \
+                        | sed "s+###NOMAD_CLIENT_CLUSTER_LIST###+$NOMAD_CLIENT_CLUSTERLIST+g" \
+                        | butane)
 EOF
     fi
 
     # Generate ignition file from compiled butane files
     butane --pretty $BUTANE_GENERATED_DIR/butane-$vm.yaml > $IGNITION_DIR/$vm.ign
 
-    #Remove unused butane generated file
+    # #Remove unused butane generated file
     rm -f $BUTANE_GENERATED_DIR/butane-$vm.yaml
 done
