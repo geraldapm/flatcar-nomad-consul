@@ -63,6 +63,7 @@ storage:
             consul acl policy create -name "dns-read" -rules '
               agent_prefix "" { policy = "read" }
               node_prefix "" { policy = "read" }
+              service_prefix "" { policy = "read" }
             '
             consul acl token update \
               -id "${ANONYMOUS_TOKEN}" \
