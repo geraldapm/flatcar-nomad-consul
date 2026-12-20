@@ -22,7 +22,7 @@ cd certs
 rm -rf global-*.pem
 nomad tls ca create || true
 nomad tls cert create -server \
-  $mgr_hostname_list $mgr_ip_list || true
+  $mgr_hostname_list $mgr_ip_list -additional-ipaddress $IP_FLOATING || true
 nomad tls cert create -client \
   $client_hostname_list $client_ip_list || true
 cd -

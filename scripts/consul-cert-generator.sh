@@ -22,7 +22,7 @@ cd certs
 rm -rf $CONSUL_CLUSTERNAME-*.pem
 consul tls ca create || true
 consul tls cert create -server -dc $CONSUL_CLUSTERNAME \
-  $mgr_hostname_list $mgr_ip_list || true
+  $mgr_hostname_list $mgr_ip_list -additional-ipaddress $IP_FLOATING || true
 consul tls cert create -client -dc $CONSUL_CLUSTERNAME \
   $client_hostname_list $client_ip_list || true
 cd -

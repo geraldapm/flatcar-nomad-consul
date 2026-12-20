@@ -18,6 +18,7 @@ storage:
 
           NOMAD_SERVER_TOKEN="###SERVER_TOKEN###"
           NOMAD_CLIENT_TOKEN="###CLIENT_TOKEN###"
+          ANONYMOUS_TOKEN="00000000-0000-0000-0000-000000000002"
 
           until consul acl token list >/dev/null 2>&1; do
             echo "Waiting for Consul ACL API..."
@@ -55,6 +56,18 @@ storage:
               -description "Nomad Client" \
               -policy-name "nomad-client" \
               -secret "${NOMAD_CLIENT_TOKEN}"
+          fi
+
+          # 3. Anonymous Auth will be able to read DNS config
+          if ! consul acl policy read -name "dns-read" >/dev/null 2>&1; then
+            consul acl policy create -name "dns-read" -rules '
+              agent_prefix "" { policy = "read" }
+              node_prefix "" { policy = "read" }
+            '
+            consul acl token update \
+              -id "${ANONYMOUS_TOKEN}" \
+              -policy-name "dns-read" \
+              -merge-policies
           fi
 
           touch /var/lib/consul/.nomad_acl_bootstrapped

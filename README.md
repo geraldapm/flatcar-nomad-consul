@@ -10,7 +10,7 @@ This project provides shell scripts and Butane configuration templates to genera
 - **Nomad & Consul Flatcar system extensions (`sysext`)** installed on all nodes (`nomad-2.1.1-x86-64.raw` and `consul-2.1.1-x86-64.raw` from `extensions.flatcar.org`), with `nomad.service` and `consul.service` enabled on boot
 - **Automated TLS, gossip encryption, and ACL bootstrap** for both Consul and Nomad (`consul tls` / `nomad tls` CA & server certificates, gossip encryption keys, mTLS, and pre-seeded Consul ACL policies/tokens for Nomad)
 - **High-Availability Virtual IP (VIP) with Keepalived** installed as a Flatcar `sysext` (`keepalived-v2.3.1-x86-64.raw`) on manager nodes using VRRP, providing a per-cluster Floating IP (`<subnet-prefix>.99` by default)
-- **Declarative OS configuration** using Butane/Ignition (static networking with `systemd-networkd`, hostnames, user accounts, SSH keys, `/opt/bin` in `PATH`, and automatic OS & sysext updates via `systemd-sysupdate.timer`)
+- **Declarative OS & networking configuration** using Butane/Ignition (static networking with `systemd-networkd`, `consul` system user/group, `.consul` DNS forwarding via `systemd-resolved` and Docker, CNI + `consul-cni` plugins, bridge sysctls, SSH keys, `/opt/bin` in `PATH`, and automatic OS & sysext updates via `systemd-sysupdate.timer`)
 
 ## Project Structure
 
@@ -91,7 +91,7 @@ This project provides shell scripts and Butane configuration templates to genera
 
 ## Default Cluster Topology & VM Specs
 
-Cluster inventories are defined under [`hostlist/`](./hostlist/), and VM specs are configured in [`start-vm.sh`](./start-vm.sh) (`2` vCPU, `4096` MB RAM, `20G` thin-provisioned QCOW2 disk, default bridge `virbr4`, guest interface `eth0`):
+Cluster inventories are defined under [`hostlist/`](./hostlist/), and VM specs are configured in [`start-vm.sh`](./start-vm.sh) (`2` vCPU, `4096` MB RAM, `20G` thin-provisioned QCOW2 disk, bridge from `IP_NETWORK_IFACE` defaulting to `virbr0`, guest interface `eth0`):
 
 ### Cluster `apel` ([`hostlist/apel.sh`](./hostlist/apel.sh))
 
@@ -102,6 +102,8 @@ Cluster inventories are defined under [`hostlist/`](./hostlist/), and VM specs a
 | `gpmapelmgr1` | `192.168.104.101` | Primary Manager | `200` | Keepalived, Nomad, Consul |
 | `gpmapelmgr2` | `192.168.104.102` | Manager | `100` | Keepalived, Nomad, Consul |
 | `gpmapelmgr3` | `192.168.104.103` | Manager | `100` | Keepalived, Nomad, Consul |
+| `gpmapelworker1` | `192.168.105.104` | Worker | — | Nomad, Consul |
+| `gpmapelworker2` | `192.168.105.105` | Worker | — | Nomad, Consul |
 
 ### Cluster `jeruk` ([`hostlist/jeruk.sh`](./hostlist/jeruk.sh))
 
@@ -112,6 +114,8 @@ Cluster inventories are defined under [`hostlist/`](./hostlist/), and VM specs a
 | `gpmjerukmgr1` | `192.168.105.101` | Primary Manager | `200` | Keepalived, Nomad, Consul |
 | `gpmjerukmgr2` | `192.168.105.102` | Manager | `100` | Keepalived, Nomad, Consul |
 | `gpmjerukmgr3` | `192.168.105.103` | Manager | `100` | Keepalived, Nomad, Consul |
+| `gpmjerukworker1` | `192.168.105.104` | Worker | — | Nomad, Consul |
+| `gpmjerukworker2` | `192.168.105.105` | Worker | — | Nomad, Consul |
 
 > **Note on node role detection:** `generate-ignition.sh` assigns roles based on hostname and IP:
 > - The node with IP `<subnet-prefix>.101` receives Keepalived with VRRP priority `200`, plus Nomad and Consul.
@@ -122,7 +126,7 @@ Cluster inventories are defined under [`hostlist/`](./hostlist/), and VM specs a
 
 1. **Ignition & TLS Generation (`generate-ignition.sh`):**
    - Reads the inventory from `$HOSTLIST` (default: `./hostlist/hostlist.sh`) and uses `$CLUSTERNAME` (default: `dc1`) as the Consul/Nomad datacenter name.
-   - When `--init` is supplied, runs [`scripts/hosts-generator.sh`](./scripts/hosts-generator.sh), [`scripts/ssh-generator.sh`](./scripts/ssh-generator.sh), [`scripts/consul-cert-generator.sh`](./scripts/consul-cert-generator.sh), and [`scripts/nomad-cert-generator.sh`](./scripts/nomad-cert-generator.sh) to generate SSH keys, Consul CA/server TLS certificates (`certs/consul-agent-ca.pem`, `certs/<cluster>-server-consul-0*.pem`), and Nomad CA/server TLS certificates (`certs/nomad-agent-ca.pem`, `certs/global-server-nomad*.pem`) with SANs for all `mgr` hostnames and IPs, writing `butane-autogen/butane-consul-tls.yaml` and `butane-autogen/butane-nomad-tls.yaml`.
+   - When `--init` is supplied, runs [`scripts/hosts-generator.sh`](./scripts/hosts-generator.sh), [`scripts/ssh-generator.sh`](./scripts/ssh-generator.sh), [`scripts/consul-cert-generator.sh`](./scripts/consul-cert-generator.sh), and [`scripts/nomad-cert-generator.sh`](./scripts/nomad-cert-generator.sh) to generate SSH keys and separate server/client TLS certificates for Consul (`butane-autogen/butane-consul-server-tls.yaml`, `butane-autogen/butane-consul-client-tls.yaml`) and Nomad (`butane-autogen/butane-nomad-server-tls.yaml`, `butane-autogen/butane-nomad-client-tls.yaml`) under `certs/` with SANs for manager and worker hostnames and IPs.
    - Generates cluster-wide gossip encryption keys (`consul keygen`, `nomad operator gossip keyring generate`) and ACL tokens (`CONSUL_ACL_BOOTSTRAP_TOKEN`, `NOMAD_ACL_BOOTSTRAP_TOKEN`, `NOMAD_SERVER_TOKEN`, `NOMAD_CLIENT_TOKEN`), saving the Consul and Nomad bootstrap tokens to `certs/<cluster>-consul-bootstrap-token.txt` and `certs/<cluster>-nomad-bootstrap-token.txt` and printing the tokens to stdout.
    - Merges the base OS, SSH, installer, TLS, and role-specific Butane configs into `ignition/<vm>.ign`:
      - **Primary manager (`<subnet-prefix>.101`):** Keepalived (`200`), `butane-consul-server.yaml`, `butane-nomad-server.yaml`, `butane-consul-bootstrap.yaml`, and `butane-nomad-bootstrap.yaml`.
@@ -130,12 +134,12 @@ Cluster inventories are defined under [`hostlist/`](./hostlist/), and VM specs a
      - **Workers (other hostnames):** `butane-consul-agent.yaml` and `butane-nomad-agent.yaml` (no Keepalived).
 2. **VM Provisioning (`start-vm.sh --provision`):** Creates a 20 GB copy-on-write QCOW2 overlay disk for each VM backed by `images/flatcar_production_qemu_uefi_image.img` and boots it with `virt-install`, passing the Ignition file via QEMU `fw_cfg` (`opt/com.coreos/config`). A 10-second delay is inserted between VM launches so the primary manager boots first.
 3. **Keepalived VIP Setup (Managers):** Each manager downloads the Flatcar Keepalived sysext (`keepalived-v2.3.1-x86-64.raw`) from `extensions.flatcar.org`, symlinks it to `/etc/extensions/keepalived.raw`, configures `/etc/keepalived/keepalived.conf` for VRRP instance `VI_1` with `IP_FLOATING`, and registers a `systemd-sysupdate.service` drop-in. Because `.101` has the highest priority (`200`), it claims the Floating IP on boot and fails over to another manager (`100`) if unavailable.
-4. **Nomad & Consul Installation:** Every node downloads `nomad-2.1.1-x86-64.raw` and `consul-2.1.1-x86-64.raw` from `extensions.flatcar.org`, enables `nomad.service` and `consul.service`, and configures `systemd-sysupdate.service` drop-ins to keep both extensions updated automatically.
+4. **Nomad, Consul, DNS & CNI Installation:** Every node downloads `nomad-2.1.1-x86-64.raw` and `consul-2.1.1-x86-64.raw` from `extensions.flatcar.org`, enables `nomad.service` and `consul.service`, configures `systemd-resolved` (`127.0.0.1:8600` for `~consul`, stub listener on `172.17.0.1`) and Docker DNS (`/etc/docker/daemon.json`), applies bridge sysctls (`/etc/sysctl.d/bridge.conf`), installs CNI plugins (`v1.10.0`) + `consul-cni` (`2.1.1`) into `/opt/cni/bin` via `install-cni-plugins.service`, and configures `systemd-sysupdate.service` drop-ins to keep both extensions updated automatically.
 5. **TLS, Gossip Encryption & ACL Bootstrap:**
-   - Consul TLS certificates are installed in `/etc/consul.d/tls/` with `verify_incoming`, `verify_outgoing`, `verify_server_hostname`, and `auto_encrypt` enabled, alongside ACLs (`default_policy = "deny"`).
+   - Consul TLS certificates are installed in `/etc/consul.d/tls/` (owned by `consul:consul`) with `verify_incoming`, `verify_outgoing`, `verify_server_hostname`, and `auto_encrypt` enabled, alongside ACLs (`default_policy = "deny"`).
    - Nomad mTLS certificates are installed in `/etc/nomad.d/tls/` with `http = true`, `rpc = true`, `verify_server_hostname = true`, and `verify_https_client = true`, and Nomad connects to Consul over HTTPS (`127.0.0.1:8501`).
-   - On the primary manager, `consul-nomad-acl-bootstrap.service` runs `/opt/bin/bootstrap-consul-nomad-acl.sh` once Consul ACLs are ready to pre-seed the `nomad-server` and `nomad-client` Consul ACL policies and tokens, then removes the script.
-   - Also on the primary manager, `nomad-acl-bootstrap.service` waits for Nomad Raft quorum and runs `nomad acl bootstrap /etc/nomad.d/bootstrap.token` to deterministically initialize Nomad ACLs, then removes the token file.
+   - On the primary manager, `consul-nomad-acl-bootstrap.service` runs `/opt/bin/bootstrap-consul-nomad-acl.sh` once Consul ACLs are ready to pre-seed the `nomad-server`, `nomad-client`, and `dns-read` (anonymous DNS read) Consul ACL policies and tokens, then removes the script.
+   - Also on the primary manager, `nomad-acl-bootstrap.service` waits for Nomad Raft quorum via `/v1/status/leader` and runs `nomad acl bootstrap /etc/nomad.d/bootstrap.token` to deterministically initialize Nomad ACLs, then removes the token file.
 
 ## Configuration
 
@@ -149,7 +153,7 @@ Before provisioning, customize the environment as needed:
 
   Then edit `hostlist/<clustername>.sh` to set `IP_NETWORK_IFACE`, `IP_SUBNET`, `IP_GATEWAY`, `IP_FLOATING`, and the `hostlist` node entries (ensure manager hostnames include `mgr`).
 - **Guest Interface ([`generate-ignition.sh`](./generate-ignition.sh)):** Update `INTERFACE_NAME` (default: `eth0`) if your Flatcar VMs use a different network interface name.
-- **VM Resources & Bridge ([`start-vm.sh`](./start-vm.sh)):** Adjust `VCPU`, `MEMORY_MB`, `NETWORK_IFACE` (default: `virbr4`), or disk size (`20G`).
+- **VM Resources & Bridge ([`start-vm.sh`](./start-vm.sh)):** Adjust `VCPU`, `MEMORY_MB`, `NETWORK_IFACE` (reads `IP_NETWORK_IFACE` from the cluster hostlist, defaulting to `virbr0`), or disk size (`20G`).
 - **Keepalived ([`butane-config/butane-keepalived.yaml`](./butane-config/butane-keepalived.yaml)):** Change the default VRRP `auth_pass` (`keepalivedpassword`), `virtual_router_id` (`51`), or Keepalived sysext version (`v2.3.1`) as needed.
 - **Nomad & Consul Versions ([`butane-config/butane-nomad-installer.yaml`](./butane-config/butane-nomad-installer.yaml), [`butane-config/butane-consul-installer.yaml`](./butane-config/butane-consul-installer.yaml)):** Update the sysext image version (default: `2.1.1`) if needed.
 - **User Passwords ([`butane-config/butane-common.yaml`](./butane-config/butane-common.yaml)):** Replace the default `password_hash` values for the `root` and `swarm` users. Generate a new SHA-512 hash with:
@@ -209,7 +213,7 @@ bash start-vm.sh --provision
 
 ### 4. Export CLI Authentication & Verify the Cluster
 
-Use [`export-auth-cluster.sh`](./export-auth-cluster.sh) (sourced into your current shell) to export the Consul and Nomad TLS/ACL environment variables (`CONSUL_HTTP_ADDR`, `CONSUL_CACERT`, `CONSUL_CLIENT_CERT`, `CONSUL_CLIENT_KEY`, `CONSUL_HTTP_TOKEN`, `NOMAD_ADDR`, `NOMAD_CACERT`, `NOMAD_CLIENT_CERT`, `NOMAD_CLIENT_KEY`, `NOMAD_TOKEN`) using the certificates and bootstrap tokens saved under `certs/`:
+Use [`export-auth-cluster.sh`](./export-auth-cluster.sh) (sourced into your current shell) to derive the primary manager IP (`<subnet-prefix>.101`) from `hostlist/<clustername>.sh` and export the Consul and Nomad TLS/ACL environment variables (`CONSUL_HTTP_ADDR`, `CONSUL_CACERT`, `CONSUL_CLIENT_CERT`, `CONSUL_CLIENT_KEY`, `CONSUL_HTTP_TOKEN`, `NOMAD_ADDR`, `NOMAD_CACERT`, `NOMAD_CLIENT_CERT`, `NOMAD_CLIENT_KEY`, `NOMAD_TOKEN`) using the certificates and bootstrap tokens saved under `certs/`:
 
 ```bash
 source export-auth-cluster.sh apel
@@ -222,8 +226,6 @@ consul members
 nomad server members
 nomad node status
 ```
-
-> **Note:** [`export-auth-cluster.sh`](./export-auth-cluster.sh) currently points `CONSUL_HTTP_ADDR` and `NOMAD_ADDR` to `192.168.104.101`; update those addresses if targeting a different cluster subnet.
 
 You can also SSH into a manager node (or the cluster Floating IP) to check services and logs:
 

@@ -23,6 +23,9 @@ systemd:
       enabled: true
 storage:
   links:
+   - path: /etc/resolv.conf
+     overwrite: true
+     target: /run/systemd/resolve/stub-resolv.conf
   files:
     - path: /etc/systemd/resolved.conf.d/consul.conf
       contents:

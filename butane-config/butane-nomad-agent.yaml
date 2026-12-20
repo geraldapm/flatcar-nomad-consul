@@ -16,7 +16,7 @@ storage:
           datacenter = "###NOMAD_CLUSTER###"
           data_dir   = "/var/lib/nomad"
           name       = "###HOSTNAME###"
-          bind_addr  = "###IP_ADDRESS###"
+          bind_addr  = "0.0.0.0"
 
           client {
             enabled = true
