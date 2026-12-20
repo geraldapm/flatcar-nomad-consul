@@ -93,7 +93,6 @@ job "hashicups" {
         static = var.postgres_port
       }
     }
-
     task "db" {
       driver = "docker"
       meta {
@@ -129,7 +128,6 @@ job "hashicups" {
         static = var.product_api_port
       }
     }
-
     task "product-api" {
       driver = "docker"
       meta {
@@ -175,7 +173,6 @@ EOF
         static = var.payments_api_port
       }
     }
-
     task "payments-api" {
       driver = "docker"
       meta {
@@ -209,14 +206,12 @@ EOF
     }
   }
 
-
   group "hashicups-public-api" {
     network{
       port "public-api" {
         static = var.public_api_port
       }
     }
-
     task "public-api" {
       driver = "docker"
       meta {
@@ -226,10 +221,24 @@ EOF
         image   = "hashicorpdemoapp/public-api:${var.public_api_version}"
         ports = ["public-api"]
       }
+      template {
+        data = <<EOF
+{{- with service "hashicups-product-api" }}
+{{- with index . 0 }}
+PRODUCT_API_URI="http://{{ .Address }}:{{ .Port }}"
+{{- end }}
+{{- end }}
+{{- with service "hashicups-payments-api" }}
+{{- with index . 0 }}
+PAYMENT_API_URI="http://{{ .Address }}:{{ .Port }}"
+{{- end }}
+{{- end }}
+      EOF
+        destination = "local/env.txt"
+        env         = true
+      }
       env {
         BIND_ADDRESS = ":${NOMAD_PORT_public-api}"
-        PRODUCT_API_URI = "http://${NOMAD_ADDR_product-api}"
-        PAYMENT_API_URI = "http://${NOMAD_ADDR_payments-api}"
       }
       service {
         name = "hashicups-public-api"
@@ -253,7 +262,6 @@ EOF
         static = var.frontend_port
       }
     }
-
     task "frontend" {
       driver = "docker"
       meta {
@@ -282,17 +290,12 @@ EOF
     }
   }
 
-
   group "hashicups-nginx" {
     network{
       port "nginx" {
         static = var.nginx_port
       }
-      port "product-api" {
-        static = var.product_api_port
-      }
     }
-
     task "nginx" {
       driver = "docker"
       meta {
@@ -361,9 +364,18 @@ server {
   }
   location / {
     proxy_pass http://frontend_upstream;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection 'upgrade';
+    proxy_set_header Host $host;
+    proxy_cache_bypass $http_upgrade;
   }
   location /api {
     proxy_pass http://public_api_upstream;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
   }
 }
         EOF
