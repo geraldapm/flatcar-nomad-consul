@@ -24,6 +24,9 @@ storage:
               retry_join = [###NOMAD_CLIENT_CLUSTER_LIST###]
             }
             cni_path = "/opt/cni/bin"
+            template {
+              use_client_consul_token = true
+            }
           }
 
           ports {
@@ -67,5 +70,5 @@ storage:
             key_file  = "/etc/nomad.d/tls/global-client-nomad-key.pem"
 
             verify_server_hostname = true
-            verify_https_client    = true
+            verify_https_client    = false
           }

@@ -31,7 +31,9 @@ storage:
               agent_prefix "" { policy = "read" }
               node_prefix "" { policy = "read" }
               service_prefix "" { policy = "write" }
+              key_prefix "" { policy = "read" }
               acl = "write"
+              mesh = "write"
             '
           fi
 
@@ -48,6 +50,7 @@ storage:
               agent_prefix "" { policy = "read" }
               node_prefix "" { policy = "read" }
               service_prefix "" { policy = "write" }
+              key_prefix "" { policy = "read" }
             '
           fi
 
@@ -70,7 +73,6 @@ storage:
               -policy-name "dns-read" \
               -merge-policies
           fi
-
           touch /var/lib/consul/.nomad_acl_bootstrapped
 
 systemd:

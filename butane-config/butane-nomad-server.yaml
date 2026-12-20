@@ -24,6 +24,9 @@ storage:
               retry_join = [###NOMAD_CLIENT_CLUSTER_LIST###]
             }
             cni_path = "/opt/cni/bin"
+            template {
+              use_client_consul_token = true
+            }
           }
 
           ports {
