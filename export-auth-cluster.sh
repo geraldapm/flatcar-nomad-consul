@@ -20,12 +20,9 @@ fi
 
 source $HOSTLIST_FILE
 
-
-IP_RANGE_MANAGER1="$(echo $IP_SUBNET | cut -d. -f1-3).101"
-
 ### Export Consul Auth
 CONSUL_CLUSTERNAME=${CLUSTERNAME:-dc1}
-export CONSUL_HTTP_ADDR="https://$IP_RANGE_MANAGER1:8501"
+export CONSUL_HTTP_ADDR="https://$IP_FLOATING:8501"
 export CONSUL_CACERT="./certs/consul-agent-ca.pem"
 export CONSUL_CLIENT_CERT="./certs/$CONSUL_CLUSTERNAME-server-consul-0.pem"
 export CONSUL_CLIENT_KEY="./certs/$CONSUL_CLUSTERNAME-server-consul-0-key.pem"
@@ -34,7 +31,7 @@ consul acl token list
 
 ### Export Nomad Auth
 NOMAD_CLUSTERNAME=${CLUSTERNAME:-dc1}
-export NOMAD_ADDR="https://$IP_RANGE_MANAGER1:4646"
+export NOMAD_ADDR="https://$IP_FLOATING:4646"
 export NOMAD_CACERT="./certs/nomad-agent-ca.pem"
 export NOMAD_CLIENT_CERT="./certs/global-server-nomad.pem"
 export NOMAD_CLIENT_KEY="./certs/global-server-nomad-key.pem"
