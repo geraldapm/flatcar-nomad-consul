@@ -12,6 +12,14 @@ This project provides shell scripts and Butane configuration templates to genera
 - **High-Availability Virtual IP (VIP) with Keepalived** installed as a Flatcar `sysext` (`keepalived-v2.3.1-x86-64.raw`) on manager nodes using VRRP, providing a per-cluster Floating IP (`<subnet-prefix>.99` by default)
 - **Declarative OS & networking configuration** using Butane/Ignition (static networking with `systemd-networkd`, `consul` system user/group, `.consul` DNS forwarding via `systemd-resolved` and Docker, CNI + `consul-cni` plugins, bridge sysctls, SSH keys, `/opt/bin` in `PATH`, and automatic OS & sysext updates via `systemd-sysupdate.timer`)
 
+```mermaid
+flowchart TB
+    Host["Host CLI (export-auth-cluster.sh, nomad, consul)"] -->|"mTLS :4646 / :8501"| Mgr1["Primary Manager (.101) — Keepalived VIP (.99), Consul & Nomad Server, ACL Bootstrap"]
+    Mgr1 <-->|"Raft / Serf / Gossip + TLS"| Mgr2["Managers (.102–.103) — Keepalived, Consul & Nomad Server"]
+    Mgr1 <-->|"Consul & Nomad Client Join"| Workers["Workers (.104–.105) — Consul Agent, Nomad Client, Docker, CNI"]
+    Mgr2 <-->|"Consul & Nomad Client Join"| Workers
+```
+
 ## Project Structure
 
 ```text
@@ -36,6 +44,10 @@ This project provides shell scripts and Butane configuration templates to genera
 │   ├── hosts-generator.sh            # Generates Butane /etc/hosts snippet from hostlist.sh
 │   ├── consul-cert-generator.sh      # Generates Consul CA & server TLS certs into certs/ and butane-autogen/
 │   └── nomad-cert-generator.sh       # Generates Nomad CA & server TLS certs into certs/ and butane-autogen/
+├── example-jobs/
+│   ├── count-dashboard.nomad         # Consul Connect service mesh demo with transparent proxy
+│   ├── hashicups.nomad               # Single-group HashiCups stack using Nomad runtime env vars
+│   └── hashicups_consul.nomad        # Multi-group HashiCups stack using Consul service discovery
 ├── provision-cluster.sh              # Generates Ignition configs and provisions VMs for <clustername>
 ├── export-auth-cluster.sh            # Exports Consul & Nomad TLS/ACL env vars for <clustername>
 ├── start-cluster.sh                  # Starts existing VMs for <clustername>
@@ -243,6 +255,74 @@ journalctl -u consul.service
 journalctl -u consul-nomad-acl-bootstrap.service   # On primary manager (.101)
 journalctl -u nomad-acl-bootstrap.service          # On primary manager (.101)
 journalctl -u keepalived.service                   # On manager nodes
+```
+
+## Example Jobs
+
+The [`example-jobs/`](./example-jobs/) directory provides three Nomad job specifications demonstrating different networking and service-discovery patterns on the cluster. Make sure you have sourced [`export-auth-cluster.sh`](./export-auth-cluster.sh) before submitting jobs:
+
+```bash
+source export-auth-cluster.sh apel
+```
+
+### 1. Count Dashboard ([`example-jobs/count-dashboard.nomad`](./example-jobs/count-dashboard.nomad))
+
+Demonstrates **Consul Connect Service Mesh** with CNI bridge networking (`mode = "bridge"`) and **transparent proxy**:
+
+- **`api` group (`count-api`):** Runs `hashicorpdev/counter-api:v3` on port `9001` with an HTTP `/health` check exposed through the Connect sidecar.
+- **`dashboard` group (`count-dashboard`):** Runs `hashicorpdev/counter-dashboard:v3` on static port `9002` and reaches the backend via `http://count-api.virtual.consul` without hardcoding IPs or ports.
+
+```mermaid
+flowchart LR
+    User["Browser (:9002)"] --> Dash["count-dashboard (:9002)"]
+    Dash -->|"http://count-api.virtual.consul"| DashProxy["Envoy Sidecar (Transparent Proxy)"]
+    DashProxy -->|"mTLS (Consul Connect)"| ApiProxy["Envoy Sidecar (count-api)"]
+    ApiProxy --> Api["count-api (:9001)"]
+```
+
+Run the job:
+
+```bash
+nomad job run example-jobs/count-dashboard.nomad
+```
+
+### 2. HashiCups — Single-Group Co-located ([`example-jobs/hashicups.nomad`](./example-jobs/hashicups.nomad))
+
+Runs the full 6-tier **HashiCups** demo application (`db`, `product-api`, `payments-api`, `public-api`, `frontend`, `nginx`) inside a single Nomad task group (`group "hashicups"`):
+
+- All tasks are co-located on the same node and discover each other via Nomad allocation environment variables (`NOMAD_IP_*`, `NOMAD_PORT_*`, `NOMAD_ADDR_*`).
+- `nginx` (port `80`) proxies `/` to `frontend` (`3000`) and `/api` to `public-api` (`8081`).
+
+Run the job:
+
+```bash
+nomad job run example-jobs/hashicups.nomad
+```
+
+### 3. HashiCups — Multi-Group with Consul Service Discovery ([`example-jobs/hashicups_consul.nomad`](./example-jobs/hashicups_consul.nomad))
+
+Splits each HashiCups tier into its own independent Nomad task group (`hashicups-db`, `hashicups-product-api`, `hashicups-payments-api`, `hashicups-public-api`, `hashicups-frontend`, `hashicups-nginx`) so Nomad can schedule them across multiple worker nodes and wire them together via **Consul (`provider = "consul"`)**:
+
+- Each task registers a Consul service (`hashicups-product-db`, `hashicups-product-api`, `hashicups-payments-api`, `hashicups-public-api`, `hashicups-frontend`, `hashicups-nginx`) with TCP health checks.
+- `product-api` renders `local/db.env` using a Nomad `template` querying `service "hashicups-product-db"` in Consul.
+- `nginx` dynamically renders `local/default.conf` upstreams for `hashicups-frontend` and `hashicups-public-api` via Consul service templates.
+
+```mermaid
+flowchart LR
+    Client["Client (:80)"] --> Nginx["hashicups-nginx (:80)"]
+    Nginx -->|"Consul template: hashicups-frontend"| FE["hashicups-frontend (:3000)"]
+    Nginx -->|"Consul template: hashicups-public-api"| PubAPI["hashicups-public-api (:8081)"]
+    PubAPI --> ProdAPI["hashicups-product-api (:9090)"]
+    PubAPI --> PayAPI["hashicups-payments-api (:8080)"]
+    ProdAPI -->|"Consul template: hashicups-product-db"| DB["hashicups-product-db (:5432)"]
+    Consul[("Consul Service Catalog")] -.->|"Service Discovery"| Nginx
+    Consul -.->|"Service Discovery"| ProdAPI
+```
+
+Run the job:
+
+```bash
+nomad job run example-jobs/hashicups_consul.nomad
 ```
 
 ## Managing VMs & Cleanup
